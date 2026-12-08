@@ -31,9 +31,19 @@ class Prefs {
 ThemeData buildTheme(Brightness b) {
   final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF1E6FD9), brightness: b);
   final dark = b == Brightness.dark;
+  final ring = selectRing(dark);
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
+    // إطارات واضحة لأزرار الاختيار (Radio) ومربعات التحديد في الوضعين
+    radioTheme: RadioThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+          (st) => st.contains(WidgetState.selected) ? scheme.primary : ring),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      side: WidgetStateBorderSide.resolveWith((st) =>
+          BorderSide(width: 2.2, color: st.contains(WidgetState.selected) ? scheme.primary : ring)),
+    ),
     scaffoldBackgroundColor: Colors.transparent,
     appBarTheme: const AppBarTheme(backgroundColor: Colors.transparent, elevation: 0),
     cardTheme: CardThemeData(
@@ -112,4 +122,59 @@ Future<String?> askText(BuildContext c, String title, {String initial = '', Stri
       ],
     ),
   );
+}
+
+
+/// لون إطار عناصر الاختيار: داكن واضح في الفاتح، فاتح واضح في المظلم.
+Color selectRing(bool dark) => dark ? const Color(0xFFE3EDF7) : const Color(0xFF1F2D3A);
+
+/// دائرة التحديد الفردي: إطار سميك عالي التباين وتعبئة واضحة عند التحديد.
+class SelectCircle extends StatelessWidget {
+  final bool selected;
+  final VoidCallback onTap;
+  const SelectCircle({super.key, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final primary = Theme.of(context).colorScheme.primary;
+    final ring = selectRing(dark);
+    final Color fill;
+    final Color border;
+    final Color tick;
+    if (selected) {
+      fill = dark ? const Color(0xFF6FB1FF) : primary;
+      border = dark ? Colors.white : const Color(0xFF1F2D3A);
+      tick = dark ? const Color(0xFF0B1118) : Colors.white;
+    } else {
+      fill = dark ? Colors.white.withOpacity(0.10) : Colors.white;
+      border = ring;
+      tick = Colors.transparent;
+    }
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: fill,
+                border: Border.all(color: border, width: 2.4),
+              ),
+              child: Icon(Icons.check, size: 18, color: tick),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -21,7 +21,7 @@ class RgApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: Prefs.theme,
       builder: (_, mode, __) => MaterialApp(
-        title: 'النقاط المرجعية',
+        title: 'Réf Guide',
         debugShowCheckedModeBanner: false,
         locale: const Locale('ar'),
         supportedLocales: const [Locale('ar')],

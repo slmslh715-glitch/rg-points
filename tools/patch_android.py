@@ -56,6 +56,6 @@ if "<queries>" not in m:
         "</manifest>",
         '    <queries>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n'
         '            <data android:scheme="https"/>\n        </intent>\n    </queries>\n</manifest>')
-m = re.sub(r'android:label="[^"]*"', 'android:label="النقاط المرجعية"', m, count=1)
+m = re.sub(r'android:label="[^"]*"', 'android:label="Réf Guide"', m, count=1)
 manifest.write_text(m, encoding="utf-8")
 print("تم تعديل ملفات أندرويد بنجاح")

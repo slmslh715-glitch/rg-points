@@ -19,6 +19,37 @@ class MemberHome extends StatefulWidget {
 class _MemberHomeState extends State<MemberHome> {
   DataStore get s => widget.store;
 
+  // ---- التجاوب مع لوحة المفاتيح ----
+  final FocusNode _searchFocus = FocusNode();
+  bool _kb = false; // لوحة المفاتيح ظاهرة (من viewInsets.bottom)
+  bool _kbWasOpen = false;
+
+  /// وضع البحث: حقل البحث مركَّز ولوحة المفاتيح ظاهرة → تُطوى العناصر العلوية
+  /// ويصعد شريط البحث إلى أعلى الشاشة، وتبقى النتائج ظاهرة وقابلة للتمرير.
+  bool get _searching => _kb && _searchFocus.hasFocus;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchFocus.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  /// يطوي الودجت بسلاسة (حركة ارتفاع) أثناء البحث ويعيده عند الانتهاء.
+  Widget _collapse(Widget child) => AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeInOut,
+        alignment: Alignment.topCenter,
+        child: _searching ? const SizedBox(width: double.infinity, height: 0) : child,
+      );
+
   String? _agId, _rgId;
   bool _isOwn = false;
   int _tab = 0; // 0 تصفح، 1 تنظيم، 2 مجلد فرعي
@@ -108,6 +139,7 @@ class _MemberHomeState extends State<MemberHome> {
   }
 
   void _setTab(int t) => setState(() {
+        _searchFocus.unfocus();
         _tab = t;
         _q = '';
         _sel.clear();
@@ -280,6 +312,7 @@ class _MemberHomeState extends State<MemberHome> {
   }
 
   void _copy(Agency a) {
+    _searchFocus.unfocus();
     if (_sel.isEmpty) {
       toast(context, 'حدّد علامة واحدة على الأقل');
       return;
@@ -373,8 +406,18 @@ class _MemberHomeState extends State<MemberHome> {
   // ---------- الواجهة ----------
   @override
   Widget build(BuildContext context) {
+    // viewInsets.bottom يُقرأ هنا (فوق Scaffold) لأن Scaffold يستهلكه داخل الجسم.
+    _kb = MediaQuery.of(context).viewInsets.bottom > 0;
+    if (_kbWasOpen && !_kb && _searchFocus.hasFocus) {
+      // أُغلقت اللوحة (زر الرجوع مثلًا): أزل التركيز لتعود الواجهة لوضعها الطبيعي.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocus.unfocus();
+      });
+    }
+    _kbWasOpen = _kb;
     return SelectionContainer.disabled(
       child: Scaffold(
+        resizeToAvoidBottomInset: true,
         body: SafeArea(
           child: ListenableBuilder(
             listenable: s,
@@ -383,7 +426,7 @@ class _MemberHomeState extends State<MemberHome> {
               return Padding(
                 padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
                 child: Column(children: [
-                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  _collapse(Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                     IconButton(icon: const Icon(Icons.tune), tooltip: 'الإعدادات', onPressed: _settings),
                     PopupMenuButton<String>(
                       icon: const Icon(Icons.menu),
@@ -396,7 +439,7 @@ class _MemberHomeState extends State<MemberHome> {
                         const PopupMenuItem(value: 'out', child: Text('تسجيل الخروج')),
                       ],
                     ),
-                  ]),
+                  ])),
                   if (a == null) Expanded(child: _empty(s.ready ? 'لا توجد بيانات متاحة حاليًا.' : 'جارٍ التحميل…')) else ..._body(a),
                 ]),
               );
@@ -428,6 +471,7 @@ class _MemberHomeState extends State<MemberHome> {
     }
 
     return [
+      _collapse(Column(children: [
       OutlinedButton(
         onPressed: _pickAgency,
         child: Row(mainAxisSize: MainAxisSize.min, children: [Text(a.name), const Icon(Icons.expand_more)]),
@@ -455,6 +499,7 @@ class _MemberHomeState extends State<MemberHome> {
         Expanded(child: _tabBtn(sub?.name ?? 'مجلد فرعي', _tab == 2, () => _onSubTab(a))),
       ]),
       const SizedBox(height: 8),
+      ])),
       Expanded(
         child: Card(
           child: Column(children: [
@@ -464,7 +509,9 @@ class _MemberHomeState extends State<MemberHome> {
                 child: Column(children: [
                   TextField(
                     key: ValueKey('q$_tab'),
+                    focusNode: _searchFocus,
                     onChanged: (v) => setState(() => _q = v),
+                    onSubmitted: (_) => _searchFocus.unfocus(),
                     textInputAction: TextInputAction.done,
                     decoration: InputDecoration(
                       hintText: _tab == 2 && sub != null ? 'ابحث في «${sub.name}»' : 'ابحث بتعيين العلامة',
@@ -517,16 +564,9 @@ class _MemberHomeState extends State<MemberHome> {
     final selected = _sel.contains(p.id);
     Widget lead;
     if (_tab == 1) {
-      lead = InkWell(
-        customBorder: const CircleBorder(),
+      lead = SelectCircle(
+        selected: selected,
         onTap: () => setState(() => selected ? _sel.remove(p.id) : _sel.add(p.id)),
-        child: CircleAvatar(
-          radius: 15,
-          backgroundColor: selected ? cs.primary : Colors.transparent,
-          child: selected
-              ? Icon(Icons.check, size: 18, color: cs.onPrimary)
-              : CircleAvatar(radius: 14, backgroundColor: cs.surface.withOpacity(0.4)),
-        ),
       );
     } else {
       lead = Icon(Icons.check, color: cs.primary);
@@ -534,7 +574,7 @@ class _MemberHomeState extends State<MemberHome> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(children: [
-        SizedBox(width: 34, child: Center(child: lead)),
+        SizedBox(width: 40, child: Center(child: lead)),
         const SizedBox(width: 8),
         Expanded(
           child: Text(p.code, textDirection: TextDirection.ltr, textAlign: TextAlign.left,
