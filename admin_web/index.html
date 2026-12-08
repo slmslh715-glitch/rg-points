@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>لوحة تحكم النقاط المرجعية</title>
+<meta name="robots" content="noindex,nofollow">
+<style>
+:root{--bg:#EEF3F8;--card:#fff;--ink:#12202B;--muted:#5B6B79;--line:#D3DDE6;--acc:#1E6FD9;--acc-ink:#fff;--ok:#1A8F5B;--bad:#C0392B;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0B1118;--card:#14202B;--ink:#E6EEF5;--muted:#93A4B3;--line:#27384A;--acc:#5AA0FF;--acc-ink:#06121F;--ok:#4CD18F;--bad:#FF8A7A;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Segoe UI",Tahoma,Arial,sans-serif;padding:16px}
+main{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+h1{font-size:22px;margin:4px 0}
+h2{font-size:18px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--muted);margin-bottom:10px}
+input,select,textarea{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px;padding:10px;width:100%}
+textarea{min-height:80px;resize:vertical}
+button{font:inherit;cursor:pointer;border-radius:10px;padding:10px 16px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+button.pri{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+button.bad{background:var(--bad);color:#fff;border-color:var(--bad)}
+button.ok{background:var(--ok);color:#fff;border-color:var(--ok)}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>*{flex:1;min-width:140px}
+.status{display:flex;align-items:center;gap:10px;font-weight:700}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--muted)}
+.dot.on{background:var(--ok)}.dot.off{background:var(--bad)}
+.muted{color:var(--muted);font-size:14px}
+.hidden{display:none!important}
+.msg{padding:10px 14px;border-radius:10px;background:var(--card);border:1px solid var(--line)}
+.msg.err{border-color:var(--bad);color:var(--bad)}
+.ltr{direction:ltr;text-align:left}
+</style>
+</head>
+<body>
+<main>
+  <h1>لوحة تحكم النقاط المرجعية</h1>
+
+  <section id="cfgWarn" class="card hidden">
+    <h2>إعدادات Firebase غير مكتملة</h2>
+    <p>افتح الملف <b>admin_web/index.html</b> واستبدل قيم <code>firebaseConfig</code> المؤقتة بإعدادات تطبيق الويب من Firebase Console، ثم أعد النشر.</p>
+  </section>
+
+  <section id="login" class="card hidden">
+    <h2>تسجيل دخول المسؤول</h2>
+    <label>البريد الإلكتروني<input id="em" type="email" class="ltr" autocomplete="username"></label>
+    <label>كلمة المرور<input id="pw" type="password" class="ltr" autocomplete="current-password"></label>
+    <button class="pri" id="btnLogin">دخول</button>
+    <p id="loginErr" class="msg err hidden"></p>
+  </section>
+
+  <div id="panel" class="hidden" style="display:flex;flex-direction:column;gap:14px">
+    <div class="card status">
+      <span class="dot" id="dot"></span>
+      <span id="stateTxt">…</span>
+      <span style="flex:1"></span>
+      <button id="btnOut">خروج</button>
+    </div>
+
+    <section class="card">
+      <h2>تشغيل / إيقاف التطبيق</h2>
+      <label>رسالة الإيقاف (تظهر للأعضاء)
+        <textarea id="disabledMessage" placeholder="التطبيق متوقف مؤقتًا للصيانة."></textarea>
+      </label>
+      <div class="row">
+        <button class="bad" id="btnStop">إيقاف التطبيق الآن</button>
+        <button class="ok" id="btnStart">تشغيل التطبيق</button>
+      </div>
+      <p class="muted">الإيقاف فوري على كل الأجهزة المتصلة. من تُوقف نسخته يرى شاشة الإيقاف ولا يصل إلى أي بيانات.</p>
+    </section>
+
+    <section class="card">
+      <h2>التحديث</h2>
+      <div class="row">
+        <label>رقم أحدث نسخة (versionCode)<input id="latestVersionCode" type="number" min="0" class="ltr"></label>
+        <label>أدنى نسخة مسموحة (إجباري)<input id="minVersionCode" type="number" min="0" class="ltr"></label>
+      </div>
+      <label>رابط ملف APK<input id="apkUrl" type="url" class="ltr" placeholder="https://github.com/USER/REPO/releases/latest/download/rgpoints.apk"></label>
+      <label>ملاحظات التحديث<textarea id="updateNotes" placeholder="ما الجديد في هذه النسخة؟"></textarea></label>
+      <p class="muted">• أقل من «أحدث نسخة»: يظهر تنبيه اختياري. • أقل من «أدنى نسخة»: يُمنع الدخول حتى يحدّث العضو (مثالي لإصلاح خلل خطير).</p>
+    </section>
+
+    <section class="card">
+      <h2>المزامنة</h2>
+      <label>الطريقة
+        <select id="syncMode">
+          <option value="instant">فورية</option>
+          <option value="periodic">دورية</option>
+          <option value="open">عند فتح التطبيق</option>
+          <option value="manual">يدوية</option>
+        </select>
+      </label>
+      <label>مدة التحديث الدوري (بالدقائق)<input id="syncIntervalMin" type="number" min="1" class="ltr"></label>
+      <label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)">
+        <input id="allowMemberRefresh" type="checkbox" style="width:auto"> السماح للعضو بزر «تحديث الآن»
+      </label>
+    </section>
+
+    <button class="pri" id="btnSave">حفظ كل التغييرات</button>
+    <p id="saveMsg" class="msg hidden"></p>
+  </div>
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script>
+/* ⚠️ قيم مؤقتة: استبدلها بإعدادات تطبيق الويب من Firebase Console
+   (إعدادات المشروع ← تطبيقاتك ← إضافة تطبيق ويب). هذه القيم ليست أسرارًا،
+   والحماية الفعلية في قواعد Firestore (دور المسؤول). */
+const firebaseConfig = {
+  apiKey: "PLACEHOLDER_API_KEY",
+  authDomain: "your-project-id.firebaseapp.com",
+  projectId: "your-project-id",
+  appId: "PLACEHOLDER_APP_ID"
+};
+
+const $ = id => document.getElementById(id);
+const show = (el, on) => el.classList.toggle('hidden', !on);
+const CFG = 'app_config/main';
+
+if (firebaseConfig.apiKey.startsWith('PLACEHOLDER')) {
+  show($('cfgWarn'), true);
+} else {
+  firebase.initializeApp(firebaseConfig);
+  const auth = firebase.auth(), db = firebase.firestore();
+
+  const msg = (el, text, err) => { el.textContent = text; el.classList.toggle('err', !!err); show(el, true); setTimeout(() => show(el, false), 4000); };
+
+  const fields = ['disabledMessage','latestVersionCode','minVersionCode','apkUrl','updateNotes','syncMode','syncIntervalMin'];
+
+  function paint(d) {
+    const enabled = d.enabled !== false;
+    $('dot').className = 'dot ' + (enabled ? 'on' : 'off');
+    $('stateTxt').textContent = enabled ? 'التطبيق يعمل' : 'التطبيق متوقف';
+    fields.forEach(k => { if (document.activeElement !== $(k)) $(k).value = d[k] ?? ($(k).type === 'number' ? (k === 'syncIntervalMin' ? 60 : 0) : (k === 'syncMode' ? 'instant' : '')); });
+    $('allowMemberRefresh').checked = d.allowMemberRefresh !== false;
+  }
+
+  function collect() {
+    const num = k => Math.max(0, parseInt($(k).value || '0', 10) || 0);
+    return {
+      disabledMessage: $('disabledMessage').value.trim(),
+      latestVersionCode: num('latestVersionCode'),
+      minVersionCode: num('minVersionCode'),
+      apkUrl: $('apkUrl').value.trim(),
+      updateNotes: $('updateNotes').value.trim(),
+      syncMode: $('syncMode').value,
+      syncIntervalMin: Math.max(1, num('syncIntervalMin') || 60),
+      allowMemberRefresh: $('allowMemberRefresh').checked
+    };
+  }
+
+  async function save(extra) {
+    const data = { ...collect(), ...(extra || {}), updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+    if (data.minVersionCode > data.latestVersionCode && data.latestVersionCode > 0) {
+      if (!confirm('«أدنى نسخة» أكبر من «أحدث نسخة». هل أنت متأكد؟')) return;
+    }
+    try { await db.doc(CFG).set(data, { merge: true }); msg($('saveMsg'), 'تم الحفظ. وصلت التغييرات إلى الأجهزة.'); }
+    catch (e) { msg($('saveMsg'), 'تعذّر الحفظ: ' + (e.code || e.message), true); }
+  }
+
+  let unsub = null;
+  auth.onAuthStateChanged(async u => {
+    if (unsub) { unsub(); unsub = null; }
+    if (!u) { show($('login'), true); show($('panel'), false); return; }
+    // التحقق من أن الحساب مسؤول (وثيقة admins/{uid})
+    let isAdmin = false;
+    try { isAdmin = (await db.doc('admins/' + u.uid).get()).exists; } catch (e) {}
+    if (!isAdmin) {
+      await auth.signOut();
+      $('loginErr').textContent = 'هذا الحساب ليس مسؤولًا.';
+      show($('loginErr'), true); show($('login'), true); show($('panel'), false);
+      return;
+    }
+    show($('login'), false); show($('panel'), true);
+    $('panel').style.display = 'flex';
+    unsub = db.doc(CFG).onSnapshot(s => paint(s.exists ? s.data() : {}), e => msg($('saveMsg'), 'تعذّرت القراءة: ' + e.code, true));
+  });
+
+  $('btnLogin').onclick = async () => {
+    show($('loginErr'), false);
+    try { await auth.signInWithEmailAndPassword($('em').value.trim(), $('pw').value); }
+    catch (e) { $('loginErr').textContent = 'تعذّر الدخول: البريد أو كلمة المرور غير صحيحة'; show($('loginErr'), true); }
+  };
+  $('pw').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnLogin').click(); });
+  $('btnOut').onclick = () => auth.signOut();
+  $('btnSave').onclick = () => save();
+  $('btnStop').onclick = () => { if (confirm('إيقاف التطبيق لجميع الأعضاء الآن؟')) save({ enabled: false }); };
+  $('btnStart').onclick = () => save({ enabled: true });
+}
+</script>
+</body>
+</html>
