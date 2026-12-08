@@ -40,6 +40,23 @@ jobs:
           cp -r /tmp/scaffold/android ./android
           python3 tools/patch_android.py .
 
+      - name: رفع compileSdk لكل الإضافات (سكربت تهيئة Gradle)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/compile-sdk.gradle <<'EOF'
+          allprojects {
+              afterEvaluate { p ->
+                  def ext = p.extensions.findByName('android')
+                  if (ext != null) {
+                      try { ext.compileSdkVersion(36) }
+                      catch (Throwable e1) {
+                          try { ext.compileSdk = 36 } catch (Throwable e2) { }
+                      }
+                  }
+              }
+          }
+          EOF
+
       - name: إعداد مفتاح التوقيع
         env:
           KS: ${{ secrets.KEYSTORE_BASE64 }}
