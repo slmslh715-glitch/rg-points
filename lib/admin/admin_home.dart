@@ -210,13 +210,15 @@ class MembersTab extends StatelessWidget {
                   if (n != null) await _run(context, () => AdminRepo.renameUser(u.uid, n));
                 },
               ),
-            // لا زر حذف/حظر بجانب أي مسؤول (رئيسي أو مشرف) ولا بجانب حسابك أنت
-            if (store.can('deleteMembers') && !isAdminUser && u.uid != me)
+            // لا زر حذف/حظر بجانب المسؤول الرئيسي ولا بجانب حسابك. الأدمن الرئيسي وحده يحذف المشرف ويحظره.
+            if (store.can('deleteMembers') &&
+                u.uid != me &&
+                (!isAdminUser || (store.isOwner && role!.role == 'moderator')))
               TextButton.icon(
                 icon: const Icon(Icons.block),
                 label: const Text('حذف وحظر'),
                 style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-                onPressed: () => _banDialog(context, u),
+                onPressed: () => _banDialog(context, u, isModerator: isAdminUser),
               ),
           ]),
           if (store.can('viewActivity') && !isAdminUser) _ActivityPanel(uid: u.uid, canClear: store.can('viewActivity')),
@@ -231,14 +233,16 @@ class MembersTab extends StatelessWidget {
 
   bool isAdminUid(AdminInfo? r) => r != null;
 
-  Future<void> _banDialog(BuildContext context, UserDoc u) async {
+  Future<void> _banDialog(BuildContext context, UserDoc u, {bool isModerator = false}) async {
     final ctl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('حذف وحظر «${u.name}»'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('سيُحذف العضو وكل مجلداته وسجلاته، ويُمنع من دخول التطبيق حتى لو بقي حسابه في Firebase. يمكن رفع الحظر لاحقًا.'),
+          Text(isModerator
+              ? 'سيُسحب منه الإشراف، ثم يُحذف وتُحذف مجلداته وسجلاته، ويُمنع من دخول التطبيق حتى لو بقي حسابه في Firebase. يمكن رفع الحظر لاحقًا.'
+              : 'سيُحذف العضو وكل مجلداته وسجلاته، ويُمنع من دخول التطبيق حتى لو بقي حسابه في Firebase. يمكن رفع الحظر لاحقًا.'),
           const SizedBox(height: 12),
           TextField(controller: ctl, maxLength: 120, decoration: const InputDecoration(labelText: 'سبب الحظر (اختياري)')),
         ]),
@@ -255,7 +259,11 @@ class MembersTab extends StatelessWidget {
     final reason = ctl.text.trim();
     ctl.dispose();
     if (ok != true || !context.mounted) return;
-    await _run(context, () => AdminRepo.banAndDelete(u, reason, FirebaseAuth.instance.currentUser?.uid ?? ''));
+    await _run(context, () async {
+      // المشرف يُسحب إشرافه أولًا (القواعد تمنع حظر حساب لا يزال مسؤولًا)
+      if (isModerator) await AdminRepo.demote(u.uid);
+      await AdminRepo.banAndDelete(u, reason, FirebaseAuth.instance.currentUser?.uid ?? '');
+    });
     if (context.mounted) toast(context, 'تم حذف العضو وحظره');
   }
 
