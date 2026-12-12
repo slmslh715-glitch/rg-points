@@ -135,10 +135,10 @@ class AdminRepo {
         'hidden': hide ? FieldValue.arrayUnion(ids.toList()) : FieldValue.arrayRemove(ids.toList()),
       });
 
-  // ---- حذف وحظر عضو ----
-  /// الترتيب مقصود: نسجّل الحظر أولًا (فيُطرد العضو فورًا إن كان متصلًا ولا يستطيع الدخول)،
-  /// ثم نحذف بياناته النشطة. حساب Firebase Auth نفسه يبقى (لا خادم لحذفه) لكنه لا يدخل.
-  static Future<void> banAndDelete(UserDoc u, String reason, String byUid) async {
+  // ---- حظر عضو / فك الحظر / الحذف النهائي ----
+  /// الحظر: تُبقى بيانات العضو كاملة (وثيقته ومجلداته) وتُوسم حالته banned، ويُسجَّل في banned_users.
+  /// فيراه المسؤول في «المحظورون» ويفك حظره بضغطة، ولا يدخل المحظور (يُفحص banned_users عند كل دخول).
+  static Future<void> ban(UserDoc u, String reason, String byUid) async {
     await db.doc('banned_users/${u.uid}').set({
       'isBanned': true,
       'bannedAt': FieldValue.serverTimestamp(),
@@ -147,13 +147,43 @@ class AdminRepo {
       'contact': u.contact,
       'bannedBy': byUid,
     });
-    for (final sub in ['folders', 'own', 'devices', 'activity']) {
-      await _deleteByQuery(db.collection('users/${u.uid}/$sub'));
+    try {
+      // لا تُنشأ وثيقة جديدة هنا: إن كانت مفقودة يكفي سجل الحظر، وتُنشأ عند فك الحظر
+      await db.doc('users/${u.uid}').update({'status': 'banned'});
+    } on FirebaseException catch (e) {
+      if (e.code != 'not-found') rethrow;
     }
-    await db.doc('users/${u.uid}').delete();
   }
 
-  static Future<void> unban(String uid) => db.doc('banned_users/$uid').delete();
+  /// فك الحظر: تعود وثيقة العضو بحالة «قيد المراجعة» (فتظهر في طلبات التسجيل فورًا).
+  /// إن كانت الوثيقة مفقودة (بعد حذف نهائي أو وثيقة وهمية) تُنشأ من جديد من بيانات سجل الحظر.
+  static Future<void> unban(BannedRec b) async {
+    final ref = db.doc('users/${b.uid}');
+    final d = await ref.get(const GetOptions(source: Source.server));
+    if (d.exists && (d.data()?['name'] != null)) {
+      await ref.update({'status': 'pending'});
+    } else {
+      await ref.set({
+        'name': b.name.isEmpty ? 'عضو' : b.name,
+        'contact': b.contact,
+        'status': 'pending',
+        'ags': <String>[],
+        'access': <String>[],
+        'hidden': <String>[],
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    }
+    await db.doc('banned_users/${b.uid}').delete();
+  }
+
+  /// الحذف النهائي لبيانات عضو محظور: المجلدات الفرعية ثم الوثيقة نفسها (فلا تبقى وثيقة وهمية).
+  /// يبقى سجل الحظر قائمًا؛ وإن فُك الحظر لاحقًا تُنشأ له وثيقة جديدة.
+  static Future<void> purge(String uid) async {
+    for (final sub in ['folders', 'own', 'devices', 'activity']) {
+      await _deleteByQuery(db.collection('users/$uid/$sub'));
+    }
+    await db.doc('users/$uid').delete();
+  }
 
   static Future<void> clearActivity(String uid) => _deleteByQuery(db.collection('users/$uid/activity'));
 

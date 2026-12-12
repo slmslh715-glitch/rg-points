@@ -145,6 +145,28 @@ class _SessionState extends State<Session> with WidgetsBindingObserver {
     await FirebaseAuth.instance.signOut();
   }
 
+  Future<void> _ensureUserDoc(FirebaseFirestore db) async {
+    final u = widget.user;
+    try {
+      final d = await db.doc('users/${u.uid}').get(const GetOptions(source: Source.server));
+      final m = d.data();
+      if (d.exists && m != null && m['status'] != null) return;
+      final mail = u.email ?? '';
+      final name = (u.displayName?.trim().isNotEmpty ?? false)
+          ? u.displayName!.trim()
+          : (mail.contains('@') ? mail.split('@').first : 'عضو');
+      await db.doc('users/${u.uid}').set({
+        'name': name,
+        'contact': mail,
+        'status': 'pending',
+        'ags': <String>[],
+        'access': <String>[],
+        'hidden': <String>[],
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+  }
+
   /// يبدأ تتبّع الأجهزة للعضو المقبول فقط (لا يُتتبَّع المسؤولون).
   void _maybeTrack() {
     final s = _store;
@@ -181,6 +203,10 @@ class _SessionState extends State<Session> with WidgetsBindingObserver {
         if (b.exists && b.data()?['isBanned'] != false) _kick((b.data()?['reason'] as String?) ?? '');
       }, onError: (_) {});
     }
+
+    // إصلاح ذاتي: وثيقة العضو مفقودة (حُذفت أو كانت وهمية بمجلدات فرعية فقط) ← تُنشأ من جديد
+    // «قيد المراجعة» فتظهر فورًا في طلبات التسجيل لدى المسؤول.
+    if (admin == null) await _ensureUserDoc(db);
 
     final s = DataStore(widget.user.uid, admin, widget.cfg);
     s.addListener(_maybeTrack);

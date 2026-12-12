@@ -31,6 +31,9 @@ class _AuthScreenState extends State<AuthScreen> {
       final auth = FirebaseAuth.instance;
       if (_register) {
         final c = await auth.createUserWithEmailAndPassword(email: email, password: pass);
+        try {
+          await c.user!.updateDisplayName(name);
+        } catch (_) {}
         await FirebaseFirestore.instance.doc('users/${c.user!.uid}').set({
           'name': name,
           'contact': email,

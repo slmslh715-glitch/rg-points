@@ -73,7 +73,16 @@ service cloud.firestore {
         && request.resource.data.ags == []
         && request.resource.data.hidden == [];
 
-      allow update: if can('manageMembers');
+      // المسؤول المخوَّل ينشئ وثيقة «قيد المراجعة» لعضو أُعيد بعد فك الحظر وكانت وثيقته مفقودة
+      allow create: if can('deleteMembers')
+        && !isAdminUid(uid)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.access == []
+        && request.resource.data.ags == []
+        && request.resource.data.hidden == [];
+
+      // الحظر وفكه يغيّران status فقط، فيكفي فيه إذن الحذف/الحظر
+      allow update: if can('manageMembers') || can('deleteMembers');
 
       // طلبات غير المقبولين تُحذف بصلاحية إدارة الأعضاء؛ وحذف العضو المقبول بصلاحية الحذف.
       // لا يُحذف أي حساب مسؤول مطلقًا.
