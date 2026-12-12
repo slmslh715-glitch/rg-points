@@ -5,7 +5,12 @@
 | المسار | الحقول | ملاحظات |
 |---|---|---|
 | `app_config/main` | `enabled` (bool), `disabledMessage`, `minVersionCode` (int), `latestVersionCode` (int), `apkUrl`, `updateNotes`, `syncMode` (instant/periodic/open/manual), `syncIntervalMin`, `allowMemberRefresh` (bool), `updatedAt` | مفتاح الإيقاف والتحديث الإجباري. قراءة عامة، كتابة للمسؤول |
-| `admins/{uid}` | `createdAt` | تُنشأ يدويًا من وحدة التحكم لحسابك فقط |
+| `admins/{uid}` | `role` (`owner`/`moderator`؛ الغياب = owner), `perms{}`, `name`, `createdAt` | الأدمن الرئيسي يُنشأ يدويًا؛ المشرفون يرقّيهم الرئيسي من التطبيق |
+| `banned_users/{uid}` | `isBanned`, `bannedAt`, `reason`, `name`, `contact`, `bannedBy` | يُسجَّل عند «حذف وحظر»؛ يُفحص عند كل دخول |
+| `users/{uid}/devices/{deviceId}` | `name`, `platform`, `appVersion`, `active`, `lastSeen`, `startedAt` | الجلسات/الأجهزة النشطة (نبضة كل 3 دقائق) |
+| `users/{uid}/activity/{id}` | `type`, `detail`, `at`, `deviceId` | سجل قصير لأهم الإجراءات |
+
+صلاحيات المشرف (`perms`): `manageMembers`, `manageLibrary`, `viewActivity`, `deleteMembers`, `manageSync`. لا يستطيع المشرف حذف الأدمن الرئيسي أو تعديل `admins`، وإيقاف التطبيق/التحديث (`app_config`) للرئيسي وحده.
 | `users/{uid}` | `name`, `contact`, `status` (pending/approved/rejected), `ags[]`, `access[]` (معرّفات المناطق), `hidden[]` (معرّفات علامات مخفية), `createdAt` | الوثيقة تُنشأ عند التسجيل بحالة pending |
 | `users/{uid}/folders/{fid}` | `rangeId`, `name`, `ids[]` | المجلدات الفرعية للعضو |
 | `users/{uid}/own/{oid}` | `agencyId`, `name`, `ids[]` | «مجلداتي» |

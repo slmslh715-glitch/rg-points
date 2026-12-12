@@ -4,16 +4,20 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../core/config.dart';
+import 'activity.dart';
 import 'models.dart';
 
 /// مخزن بيانات الجلسة. يطبّق أوضاع المزامنة:
 /// فورية (مستمعات لحظية) | دورية | عند فتح التطبيق | يدوية (من الكاش حتى يضغط العضو تحديث).
 /// المسؤول يعمل دائمًا بمستمعات لحظية ليرى تعديلاته فورًا.
 class DataStore extends ChangeNotifier {
-  DataStore(this.uid, this.isAdmin, this.cfg);
+  DataStore(this.uid, this.admin, this.cfg);
 
   final String uid;
-  final bool isAdmin;
+  AdminInfo? admin;
+  bool get isAdmin => admin != null;
+  bool get isOwner => admin?.isOwner ?? false;
+  bool can(String p) => admin?.can(p) ?? false;
   AppConfig cfg;
   final db = FirebaseFirestore.instance;
 
@@ -62,6 +66,11 @@ class DataStore extends ChangeNotifier {
     _timer?.cancel();
 
     if (isAdmin) {
+      // صلاحيات المسؤول لحظية: إن غيّرها الأدمن الرئيسي تنعكس فورًا
+      _liveSubs.add(db.doc('admins/$uid').snapshots().listen((d) {
+        if (d.exists) admin = AdminInfo.from(d);
+        _safeNotify();
+      }, onError: (_) {}));
       _liveSubs.add(db.collection('agencies').snapshots().listen((s) {
         agencies = s.docs.map(Agency.from).toList()..sort((a, b) => a.name.compareTo(b.name));
         _safeNotify();
@@ -220,18 +229,31 @@ class DataStore extends ChangeNotifier {
   CollectionReference<Json> get _fc => db.collection('users/$uid/folders');
   CollectionReference<Json> get _oc => db.collection('users/$uid/own');
 
-  Future<String> createFolder(String rangeId, String name) async =>
-      (await _fc.add({'rangeId': rangeId, 'name': name, 'ids': <String>[]})).id;
+  Future<String> createFolder(String rangeId, String name) async {
+    final id = (await _fc.add({'rangeId': rangeId, 'name': name, 'ids': <String>[]})).id;
+    ActivityService.I.log('folder_create', name);
+    return id;
+  }
   Future<void> renameFolder(String id, String name) => _fc.doc(id).update({'name': name});
-  Future<void> deleteFolder(String id) => _fc.doc(id).delete();
+  Future<void> deleteFolder(String id) async {
+    await _fc.doc(id).delete();
+    ActivityService.I.log('folder_delete');
+  }
   Future<void> addToFolder(String id, Iterable<String> ids) =>
       _fc.doc(id).update({'ids': FieldValue.arrayUnion(ids.toList())});
   Future<void> removeFromFolder(String id, String pid) =>
       _fc.doc(id).update({'ids': FieldValue.arrayRemove([pid])});
 
-  Future<String> createOwn(String agencyId, String name) async =>
-      (await _oc.add({'agencyId': agencyId, 'name': name, 'ids': <String>[]})).id;
-  Future<void> deleteOwn(String id) => _oc.doc(id).delete();
+  Future<String> createOwn(String agencyId, String name) async {
+    final id = (await _oc.add({'agencyId': agencyId, 'name': name, 'ids': <String>[]})).id;
+    ActivityService.I.log('own_create', name);
+    return id;
+  }
+
+  Future<void> deleteOwn(String id) async {
+    await _oc.doc(id).delete();
+    ActivityService.I.log('own_delete');
+  }
   Future<void> addToOwn(String id, Iterable<String> ids) =>
       _oc.doc(id).update({'ids': FieldValue.arrayUnion(ids.toList())});
   Future<void> removeFromOwn(String id, String pid) =>

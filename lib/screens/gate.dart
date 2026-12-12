@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -5,6 +7,9 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/config.dart';
+import '../core/notice.dart';
+import '../data/activity.dart';
+import '../data/models.dart';
 import '../data/store.dart';
 import '../firebase_options.dart';
 import 'auth_screen.dart';
@@ -125,6 +130,28 @@ class Session extends StatefulWidget {
 
 class _SessionState extends State<Session> with WidgetsBindingObserver {
   DataStore? _store;
+  StreamSubscription? _banSub;
+  bool _kicked = false;
+  bool _tracking = false;
+
+  /// يطرد المستخدم المحظور: رسالة واضحة ثم تسجيل خروج (حساب Auth نفسه يبقى قائمًا).
+  Future<void> _kick(String reason) async {
+    if (_kicked) return;
+    _kicked = true;
+    authNotice.value = reason.isEmpty
+        ? 'تم حظر هذا الحساب من استخدام التطبيق. للاستفسار تواصل مع المسؤول.'
+        : 'تم حظر هذا الحساب من استخدام التطبيق.\nالسبب: $reason';
+    ActivityService.I.reset();
+    await FirebaseAuth.instance.signOut();
+  }
+
+  /// يبدأ تتبّع الأجهزة للعضو المقبول فقط (لا يُتتبَّع المسؤولون).
+  void _maybeTrack() {
+    final s = _store;
+    if (s == null || _tracking || s.isAdmin || !s.approved) return;
+    _tracking = true;
+    ActivityService.I.start(widget.user.uid);
+  }
 
   @override
   void initState() {
@@ -134,18 +161,36 @@ class _SessionState extends State<Session> with WidgetsBindingObserver {
   }
 
   Future<void> _init() async {
-    var admin = false;
+    final db = FirebaseFirestore.instance;
+    AdminInfo? admin;
     try {
-      final d = await FirebaseFirestore.instance.doc('admins/${widget.user.uid}').get();
-      admin = d.exists;
+      final d = await db.doc('admins/${widget.user.uid}').get();
+      if (d.exists) admin = AdminInfo.from(d);
     } catch (_) {}
+
+    // فحص الحظر فورًا (من الخادم؛ وإن تعذّر الاتصال نُكمل ويعمل المستمع لاحقًا)
+    if (admin == null) {
+      try {
+        final b = await db.doc('banned_users/${widget.user.uid}').get(const GetOptions(source: Source.server));
+        if (b.exists && b.data()?['isBanned'] != false) {
+          await _kick((b.data()?['reason'] as String?) ?? '');
+          return;
+        }
+      } catch (_) {}
+      _banSub = db.doc('banned_users/${widget.user.uid}').snapshots().listen((b) {
+        if (b.exists && b.data()?['isBanned'] != false) _kick((b.data()?['reason'] as String?) ?? '');
+      }, onError: (_) {});
+    }
+
     final s = DataStore(widget.user.uid, admin, widget.cfg);
+    s.addListener(_maybeTrack);
     await s.start();
     if (!mounted) {
       s.dispose();
       return;
     }
     setState(() => _store = s);
+    _maybeTrack();
   }
 
   @override
@@ -156,12 +201,19 @@ class _SessionState extends State<Session> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _store?.onResume();
+    if (state == AppLifecycleState.resumed) {
+      _store?.onResume();
+      if (_tracking) ActivityService.I.resume();
+    } else if (state == AppLifecycleState.paused) {
+      if (_tracking) ActivityService.I.pause();
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _banSub?.cancel();
+    _store?.removeListener(_maybeTrack);
     _store?.dispose();
     super.dispose();
   }

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../core/notice.dart';
 import '../core/theme.dart';
 
 /// دخول / تسجيل عضو جديد (بريد + كلمة مرور، بلا SMS).
@@ -24,6 +25,7 @@ class _AuthScreenState extends State<AuthScreen> {
       toast(context, _register ? 'أدخل الاسم والبريد وكلمة مرور من 6 أحرف فأكثر' : 'أدخل البريد وكلمة المرور');
       return;
     }
+    authNotice.value = null;
     setState(() => _busy = true);
     try {
       final auth = FirebaseAuth.instance;
@@ -73,7 +75,22 @@ class _AuthScreenState extends State<AuthScreen> {
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Text(_register ? 'تسجيل عضو جديد' : 'تسجيل الدخول',
                         style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
-                    const SizedBox(height: 16),
+                    ValueListenableBuilder<String?>(
+                      valueListenable: authNotice,
+                      builder: (context, msg, _) => msg == null
+                          ? const SizedBox(height: 16)
+                          : Container(
+                              margin: const EdgeInsets.symmetric(vertical: 12),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).colorScheme.errorContainer,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(msg,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
+                            ),
+                    ),
                     if (_register) ...[
                       TextField(controller: _name, decoration: const InputDecoration(labelText: 'الاسم')),
                       const SizedBox(height: 10),

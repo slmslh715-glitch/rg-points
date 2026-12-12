@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/theme.dart';
+import '../data/activity.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 
@@ -121,11 +122,21 @@ class _MemberHomeState extends State<MemberHome> {
       final sub = _curSub(a);
       pts = sub == null ? [] : pts.where((p) => sub.ids.contains(p.id)).toList();
     }
-    if (_tab != 0 && _q.trim().isNotEmpty) {
-      final q = _q.trim().toLowerCase();
-      pts = pts.where((p) => p.code.toLowerCase().contains(q)).toList();
-    }
+    final q = _q.trim().toLowerCase();
+    if (_tab != 0 && q.isNotEmpty) pts = _rank(pts, q);
     return pts;
+  }
+
+  /// ترتيب نتائج البحث: الأولوية لمن يبدأ رمزه بالنص المكتوب (الموضع 0)،
+  /// ثم من يحويه في موضع أبعد بترتيب تصاعدي للموضع. التعادل يحفظ الترتيب الأصلي.
+  List<Pt> _rank(List<Pt> pts, String q) {
+    final hits = <(int, int, Pt)>[];
+    for (var i = 0; i < pts.length; i++) {
+      final idx = pts[i].code.toLowerCase().indexOf(q);
+      if (idx >= 0) hits.add((idx, i, pts[i]));
+    }
+    hits.sort((x, y) => x.$1 != y.$1 ? x.$1.compareTo(y.$1) : x.$2.compareTo(y.$2));
+    return [for (final h in hits) h.$3];
   }
 
   // ---------- أفعال ----------
@@ -134,6 +145,7 @@ class _MemberHomeState extends State<MemberHome> {
     final url = Prefs.mapMode.value == 'view'
         ? 'https://www.google.com/maps/search/?api=1&query=$q'
         : 'https://www.google.com/maps/dir/?api=1&destination=$q';
+    ActivityService.I.log('go', p.code);
     final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     if (!ok && mounted) toast(context, 'تعذّر فتح خرائط قوقل');
   }
@@ -344,6 +356,7 @@ class _MemberHomeState extends State<MemberHome> {
   Future<void> _doCopy(BuildContext c, String folderId, String name) async {
     final n = _sel.length;
     await s.addToFolder(folderId, _sel);
+    ActivityService.I.log('copy', '$n → $name');
     if (c.mounted) Navigator.pop(c);
     setState(_sel.clear);
     if (mounted) toast(context, 'تم نسخ $n علامة إلى «$name»');
@@ -389,6 +402,7 @@ class _MemberHomeState extends State<MemberHome> {
               label: const Text('تحديث الآن'),
               onPressed: () async {
                 await s.refreshAll(server: true);
+                ActivityService.I.log('refresh');
                 if (c.mounted) toast(c, 'تم تحديث البيانات');
                 setS(() {});
               },
@@ -432,7 +446,10 @@ class _MemberHomeState extends State<MemberHome> {
                       icon: const Icon(Icons.menu),
                       onSelected: (v) async {
                         if (v == 'admin') widget.onOpenAdmin?.call();
-                        if (v == 'out') await FirebaseAuth.instance.signOut();
+                        if (v == 'out') {
+                          await ActivityService.I.stop();
+                          await FirebaseAuth.instance.signOut();
+                        }
                       },
                       itemBuilder: (_) => [
                         if (widget.onOpenAdmin != null) const PopupMenuItem(value: 'admin', child: Text('لوحة التحكم')),

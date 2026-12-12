@@ -166,11 +166,17 @@ if (firebaseConfig.apiKey.startsWith('PLACEHOLDER')) {
     if (unsub) { unsub(); unsub = null; }
     if (!u) { show($('login'), true); show($('panel'), false); return; }
     // التحقق من أن الحساب مسؤول (وثيقة admins/{uid})
-    let isAdmin = false;
-    try { isAdmin = (await db.doc('admins/' + u.uid).get()).exists; } catch (e) {}
+    // اللوحة للمسؤول الرئيسي فقط (role غائب أو 'owner'). المشرف يعمل من داخل التطبيق.
+    let isAdmin = false, notOwner = false;
+    try {
+      const ad = await db.doc('admins/' + u.uid).get();
+      isAdmin = ad.exists;
+      const role = ad.exists ? (ad.data().role || 'owner') : '';
+      if (ad.exists && role !== 'owner') { isAdmin = false; notOwner = true; }
+    } catch (e) {}
     if (!isAdmin) {
       await auth.signOut();
-      $('loginErr').textContent = 'هذا الحساب ليس مسؤولًا.';
+      $('loginErr').textContent = notOwner ? 'هذه اللوحة للمسؤول الرئيسي فقط.' : 'هذا الحساب ليس مسؤولًا.';
       show($('loginErr'), true); show($('login'), true); show($('panel'), false);
       return;
     }

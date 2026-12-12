@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -10,7 +11,7 @@ import '../data/kml.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 
-/// لوحة تحكم المسؤول داخل التطبيق: الأعضاء، المكتبة، المزامنة.
+/// لوحة تحكم المسؤول داخل التطبيق. التبويبات تظهر بحسب صلاحيات المسؤول الحالية (لحظيًا).
 class AdminHome extends StatelessWidget {
   final DataStore store;
   final VoidCallback onExit;
@@ -18,20 +19,38 @@ class AdminHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('لوحة التحكم'),
-          leading: IconButton(icon: const Icon(Icons.arrow_forward), tooltip: 'واجهة العضو', onPressed: onExit),
-          bottom: const TabBar(tabs: [Tab(text: 'الأعضاء'), Tab(text: 'المكتبة'), Tab(text: 'المزامنة')]),
-        ),
-        body: TabBarView(children: [
-          MembersTab(store: store),
-          LibraryTab(store: store),
-          SyncTab(store: store),
-        ]),
-      ),
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final tabs = <(String, Widget)>[
+          if (store.can('manageMembers') || store.can('viewActivity') || store.can('deleteMembers'))
+            ('الأعضاء', MembersTab(store: store)),
+          if (store.can('manageLibrary')) ('المكتبة', LibraryTab(store: store)),
+          if (store.can('manageSync')) ('المزامنة', SyncTab(store: store)),
+          if (store.isOwner) ('المشرفون', ModeratorsTab(store: store)),
+        ];
+        if (tabs.isEmpty) {
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('لوحة التحكم'),
+              leading: IconButton(icon: const Icon(Icons.arrow_forward), onPressed: onExit),
+            ),
+            body: const Center(child: Text('لا تملك أي صلاحية حاليًا. راجع المسؤول الرئيسي.')),
+          );
+        }
+        return DefaultTabController(
+          key: ValueKey(tabs.map((t) => t.$1).join('|')),
+          length: tabs.length,
+          child: Scaffold(
+            appBar: AppBar(
+              title: Text(store.isOwner ? 'لوحة التحكم' : 'لوحة التحكم (مشرف)'),
+              leading: IconButton(icon: const Icon(Icons.arrow_forward), tooltip: 'واجهة العضو', onPressed: onExit),
+              bottom: TabBar(tabs: [for (final t in tabs) Tab(text: t.$1)]),
+            ),
+            body: TabBarView(children: [for (final t in tabs) t.$2]),
+          ),
+        );
+      },
     );
   }
 }
@@ -54,6 +73,20 @@ class MembersTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot<Json>>(
+      stream: FirebaseFirestore.instance.collection('admins').snapshots(),
+      builder: (context, adSnap) => StreamBuilder<QuerySnapshot<Json>>(
+        stream: FirebaseFirestore.instance.collection('banned_users').snapshots(),
+        builder: (context, banSnap) => _body(context, adSnap, banSnap),
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context, AsyncSnapshot<QuerySnapshot<Json>> adSnap, AsyncSnapshot<QuerySnapshot<Json>> banSnap) {
+    final admins = <String, AdminInfo>{
+      for (final d in adSnap.data?.docs ?? const <QueryDocumentSnapshot<Json>>[]) d.id: AdminInfo.from(d),
+    };
+    final banned = (banSnap.data?.docs ?? const <QueryDocumentSnapshot<Json>>[]).map(BannedRec.from).toList();
+    return StreamBuilder<QuerySnapshot<Json>>(
       stream: FirebaseFirestore.instance.collection('users').snapshots(),
       builder: (context, snap) {
         if (!snap.hasData) return const Center(child: CircularProgressIndicator());
@@ -75,11 +108,13 @@ class MembersTab extends StatelessWidget {
                       contentPadding: EdgeInsets.zero,
                       title: Text(u.name),
                       subtitle: Text(u.contact, textDirection: TextDirection.ltr, textAlign: TextAlign.right),
-                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                        FilledButton(onPressed: () => _run(context, () => AdminRepo.setStatus(u.uid, 'approved')), child: const Text('قبول')),
-                        const SizedBox(width: 6),
-                        OutlinedButton(onPressed: () => _run(context, () => AdminRepo.setStatus(u.uid, 'rejected')), child: const Text('رفض')),
-                      ]),
+                      trailing: !store.can('manageMembers')
+                          ? null
+                          : Row(mainAxisSize: MainAxisSize.min, children: [
+                              FilledButton(onPressed: () => _run(context, () => AdminRepo.setStatus(u.uid, 'approved')), child: const Text('قبول')),
+                              const SizedBox(width: 6),
+                              OutlinedButton(onPressed: () => _run(context, () => AdminRepo.setStatus(u.uid, 'rejected')), child: const Text('رفض')),
+                            ]),
                     ),
                   const SizedBox(height: 4),
                   Text('المسجّل لا يرى حالة طلبه؛ يظهر له التطبيق بلا بيانات إلى أن تقبله وتمنحه الصلاحيات.',
@@ -91,7 +126,7 @@ class MembersTab extends StatelessWidget {
             Text('الأعضاء', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 6),
             if (approved.isEmpty) const Text('لا أعضاء مقبولون بعد.'),
-            for (final u in approved) _memberCard(context, u),
+            for (final u in approved) _memberCard(context, u, admins[u.uid]),
             if (rejected.isNotEmpty) ...[
               const SizedBox(height: 10),
               Text('المرفوضون', style: Theme.of(context).textTheme.titleMedium),
@@ -99,7 +134,9 @@ class MembersTab extends StatelessWidget {
                 ListTile(
                   title: Text(u.name),
                   subtitle: Text(u.contact),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  trailing: !store.can('manageMembers')
+                      ? null
+                      : Row(mainAxisSize: MainAxisSize.min, children: [
                     TextButton(onPressed: () => _run(context, () => AdminRepo.setStatus(u.uid, 'approved')), child: const Text('قبول')),
                     TextButton(
                       onPressed: () async {
@@ -112,44 +149,114 @@ class MembersTab extends StatelessWidget {
                   ]),
                 ),
             ],
+            if (banned.isNotEmpty && store.can('deleteMembers')) ...[
+              const SizedBox(height: 10),
+              Text('المحظورون (${banned.length})', style: Theme.of(context).textTheme.titleMedium),
+              for (final b in banned)
+                Card(
+                  child: ListTile(
+                    title: Text(b.name.isEmpty ? b.uid : b.name),
+                    subtitle: Text([
+                      if (b.contact.isNotEmpty) b.contact,
+                      if (b.reason.isNotEmpty) 'السبب: ${b.reason}',
+                      if (b.at != null) 'بتاريخ ${_fmt(b.at!)}',
+                    ].join('\n')),
+                    isThreeLine: b.reason.isNotEmpty,
+                    trailing: TextButton(
+                      onPressed: () async {
+                        if (await confirm(context, 'رفع الحظر عن «${b.name}»؟ سيستطيع الدخول والتسجيل من جديد (قيد المراجعة).', ok: 'رفع الحظر')) {
+                          await _run(context, () => AdminRepo.unban(b.uid));
+                        }
+                      },
+                      child: const Text('رفع الحظر'),
+                    ),
+                  ),
+                ),
+            ],
           ]),
         );
       },
     );
   }
 
-  Widget _memberCard(BuildContext context, UserDoc u) {
+  Widget _memberCard(BuildContext context, UserDoc u, AdminInfo? role) {
+    final isAdminUser = role != null;
+    final me = FirebaseAuth.instance.currentUser?.uid;
+    final canManage = store.can('manageMembers');
     return Card(
       child: ExpansionTile(
         shape: const Border(),
-        title: Text(u.name),
+        title: Row(children: [
+          Flexible(child: Text(u.name)),
+          if (isAdminUid(role)) ...[
+            const SizedBox(width: 8),
+            Chip(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              label: Text(role!.isOwner ? 'مسؤول رئيسي' : 'مشرف', style: const TextStyle(fontSize: 11)),
+            ),
+          ],
+        ]),
         subtitle: Text(u.contact, textDirection: TextDirection.ltr, textAlign: TextAlign.right),
         childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         children: [
           Row(children: [
-            TextButton.icon(
-              icon: const Icon(Icons.edit_outlined),
-              label: const Text('الاسم'),
-              onPressed: () async {
-                final n = await askText(context, 'اسم العضو', initial: u.name);
-                if (n != null) await _run(context, () => AdminRepo.renameUser(u.uid, n));
-              },
-            ),
-            TextButton.icon(
-              icon: const Icon(Icons.delete_outline),
-              label: const Text('حذف العضو'),
-              onPressed: () async {
-                if (await confirm(context, 'حذف «${u.name}» وصلاحياته؟', ok: 'حذف')) {
-                  await _run(context, () => AdminRepo.deleteUser(u.uid));
-                }
-              },
-            ),
+            if (canManage)
+              TextButton.icon(
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('الاسم'),
+                onPressed: () async {
+                  final n = await askText(context, 'اسم العضو', initial: u.name);
+                  if (n != null) await _run(context, () => AdminRepo.renameUser(u.uid, n));
+                },
+              ),
+            // لا زر حذف/حظر بجانب أي مسؤول (رئيسي أو مشرف) ولا بجانب حسابك أنت
+            if (store.can('deleteMembers') && !isAdminUser && u.uid != me)
+              TextButton.icon(
+                icon: const Icon(Icons.block),
+                label: const Text('حذف وحظر'),
+                style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                onPressed: () => _banDialog(context, u),
+              ),
           ]),
-          if (store.agencies.isEmpty) const Text('أضف أقاليم من تبويب المكتبة أولًا.'),
-          for (final a in store.agencies) _agencyGrant(context, u, a),
+          if (store.can('viewActivity') && !isAdminUser) _ActivityPanel(uid: u.uid, canClear: store.can('viewActivity')),
+          if (canManage && !isAdminUser) ...[
+            if (store.agencies.isEmpty) const Text('أضف أقاليم من تبويب المكتبة أولًا.'),
+            for (final a in store.agencies) _agencyGrant(context, u, a),
+          ],
         ],
       ),
     );
+  }
+
+  bool isAdminUid(AdminInfo? r) => r != null;
+
+  Future<void> _banDialog(BuildContext context, UserDoc u) async {
+    final ctl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('حذف وحظر «${u.name}»'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('سيُحذف العضو وكل مجلداته وسجلاته، ويُمنع من دخول التطبيق حتى لو بقي حسابه في Firebase. يمكن رفع الحظر لاحقًا.'),
+          const SizedBox(height: 12),
+          TextField(controller: ctl, maxLength: 120, decoration: const InputDecoration(labelText: 'سبب الحظر (اختياري)')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('حذف وحظر'),
+          ),
+        ],
+      ),
+    );
+    final reason = ctl.text.trim();
+    ctl.dispose();
+    if (ok != true || !context.mounted) return;
+    await _run(context, () => AdminRepo.banAndDelete(u, reason, FirebaseAuth.instance.currentUser?.uid ?? ''));
+    if (context.mounted) toast(context, 'تم حذف العضو وحظره');
   }
 
   Widget _agencyGrant(BuildContext context, UserDoc u, Agency a) {
@@ -244,6 +351,191 @@ class _HiddenDialog extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+String _fmt(DateTime d) {
+  final l = d.toLocal();
+  String t(int n) => n.toString().padLeft(2, '0');
+  return '${l.year}/${t(l.month)}/${t(l.day)} ${t(l.hour)}:${t(l.minute)}';
+}
+
+String _ago(DateTime d) {
+  final m = DateTime.now().difference(d).inMinutes;
+  if (m < 1) return 'الآن';
+  if (m < 60) return 'قبل $m د';
+  if (m < 1440) return 'قبل ${m ~/ 60} س';
+  return _fmt(d);
+}
+
+// ======================= نشاط العضو وأجهزته =======================
+class _ActivityPanel extends StatelessWidget {
+  final String uid;
+  final bool canClear;
+  const _ActivityPanel({required this.uid, required this.canClear});
+
+  @override
+  Widget build(BuildContext context) {
+    final db = FirebaseFirestore.instance;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ExpansionTile(
+        shape: const Border(),
+        title: const Text('النشاط والأجهزة'),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          StreamBuilder<QuerySnapshot<Json>>(
+            stream: db.collection('users/$uid/devices').snapshots(),
+            builder: (context, snap) {
+              if (snap.hasError) return const Text('لا صلاحية لعرض الأجهزة.');
+              if (!snap.hasData) return const Padding(padding: EdgeInsets.all(8), child: LinearProgressIndicator());
+              final ds = snap.data!.docs.map(DeviceRec.from).toList()
+                ..sort((a, b) => (b.lastSeen ?? DateTime(2000)).compareTo(a.lastSeen ?? DateTime(2000)));
+              final online = ds.where((d) => d.online).length;
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('الأجهزة المتصلة الآن: $online من ${ds.length}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                if (ds.isEmpty) const Text('لم يُسجَّل أي جهاز بعد.'),
+                for (final d in ds)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.smartphone, color: d.online ? Colors.green : Colors.grey),
+                    title: Text(d.name),
+                    subtitle: Text([
+                      d.online ? 'متصل' : 'غير متصل',
+                      if (d.lastSeen != null) 'آخر ظهور ${_ago(d.lastSeen!)}',
+                      if (d.appVersion.isNotEmpty) 'نسخة ${d.appVersion}',
+                    ].join(' · ')),
+                  ),
+              ]);
+            },
+          ),
+          const Divider(),
+          Row(children: [
+            Expanded(child: Text('آخر الإجراءات', style: Theme.of(context).textTheme.titleSmall)),
+            if (canClear)
+              TextButton(
+                onPressed: () async {
+                  if (await confirm(context, 'مسح سجل نشاط هذا العضو؟', ok: 'مسح')) {
+                    await _run(context, () => AdminRepo.clearActivity(uid));
+                  }
+                },
+                child: const Text('مسح السجل'),
+              ),
+          ]),
+          StreamBuilder<QuerySnapshot<Json>>(
+            stream: db.collection('users/$uid/activity').orderBy('at', descending: true).limit(25).snapshots(),
+            builder: (context, snap) {
+              if (snap.hasError) return const Text('لا صلاحية لعرض السجل.');
+              if (!snap.hasData) return const Padding(padding: EdgeInsets.all(8), child: LinearProgressIndicator());
+              final xs = snap.data!.docs.map(ActivityRec.from).toList();
+              if (xs.isEmpty) return const Text('لا نشاط مسجّل بعد.');
+              return Column(children: [
+                for (final x in xs)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(x.detail.isEmpty ? x.label : '${x.label}: ${x.detail}'),
+                    trailing: Text(x.at == null ? '' : _ago(x.at!), style: Theme.of(context).textTheme.bodySmall),
+                  ),
+              ]);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ======================= المشرفون (للأدمن الرئيسي فقط) =======================
+class ModeratorsTab extends StatelessWidget {
+  final DataStore store;
+  const ModeratorsTab({super.key, required this.store});
+
+  @override
+  Widget build(BuildContext context) {
+    final db = FirebaseFirestore.instance;
+    return StreamBuilder<QuerySnapshot<Json>>(
+      stream: db.collection('admins').snapshots(),
+      builder: (context, snap) {
+        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        final mods = snap.data!.docs.where((d) => (d.data()['role'] as String?) == 'moderator').toList();
+        return ListView(padding: const EdgeInsets.all(12), children: [
+          Text('أنت المسؤول الرئيسي: لديك كل الصلاحيات ولا يستطيع أي مشرف حذفك أو تعديل صلاحياتك.',
+              style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            icon: const Icon(Icons.person_add_alt_1),
+            label: const Text('ترقية عضو إلى مشرف'),
+            onPressed: () => _promote(context, {for (final d in snap.data!.docs) d.id}),
+          ),
+          const SizedBox(height: 8),
+          if (mods.isEmpty) const Text('لا يوجد مشرفون بعد. سجّل الحساب من التطبيق، اقبله عضوًا، ثم رقّه من هنا.'),
+          for (final d in mods) _modCard(context, d),
+        ]);
+      },
+    );
+  }
+
+  Widget _modCard(BuildContext context, QueryDocumentSnapshot<Json> d) {
+    final info = AdminInfo.from(d);
+    final name = (d.data()['name'] as String?) ?? d.id;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text(name, style: Theme.of(context).textTheme.titleMedium)),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+              onPressed: () async {
+                if (await confirm(context, 'إزالة «$name» من الإشراف؟ يبقى عضوًا عاديًا.', ok: 'إزالة')) {
+                  await _run(context, () => AdminRepo.demote(d.id));
+                }
+              },
+              child: const Text('إزالة الإشراف'),
+            ),
+          ]),
+          for (final e in AdminInfo.permLabels.entries)
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(e.value),
+              value: info.perms[e.key] ?? false,
+              onChanged: (v) => _run(context, () => AdminRepo.setPerm(d.id, e.key, v)),
+            ),
+          Text('إيقاف التطبيق وإصدار التحديثات من لوحة الويب، وهي للمسؤول الرئيسي وحده.',
+              style: Theme.of(context).textTheme.bodySmall),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _promote(BuildContext context, Set<String> adminIds) async {
+    final snap = await FirebaseFirestore.instance.collection('users').where('status', isEqualTo: 'approved').get();
+    final cands = snap.docs.map(UserDoc.from).where((u) => !adminIds.contains(u.uid)).toList();
+    if (!context.mounted) return;
+    if (cands.isEmpty) {
+      toast(context, 'لا يوجد أعضاء مقبولون للترقية.');
+      return;
+    }
+    final pick = await showDialog<UserDoc>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('اختر العضو'),
+        children: [
+          for (final u in cands)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, u),
+              child: Text('${u.name}  (${u.contact})'),
+            ),
+        ],
+      ),
+    );
+    if (pick == null || !context.mounted) return;
+    await _run(context, () => AdminRepo.promote(pick));
+    if (context.mounted) toast(context, 'تمت الترقية بصلاحيات افتراضية. عدّلها من هنا.');
   }
 }
 

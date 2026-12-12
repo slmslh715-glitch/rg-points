@@ -135,6 +135,41 @@ class AdminRepo {
         'hidden': hide ? FieldValue.arrayUnion(ids.toList()) : FieldValue.arrayRemove(ids.toList()),
       });
 
+  // ---- حذف وحظر عضو ----
+  /// الترتيب مقصود: نسجّل الحظر أولًا (فيُطرد العضو فورًا إن كان متصلًا ولا يستطيع الدخول)،
+  /// ثم نحذف بياناته النشطة. حساب Firebase Auth نفسه يبقى (لا خادم لحذفه) لكنه لا يدخل.
+  static Future<void> banAndDelete(UserDoc u, String reason, String byUid) async {
+    await db.doc('banned_users/${u.uid}').set({
+      'isBanned': true,
+      'bannedAt': FieldValue.serverTimestamp(),
+      'reason': reason,
+      'name': u.name,
+      'contact': u.contact,
+      'bannedBy': byUid,
+    });
+    for (final sub in ['folders', 'own', 'devices', 'activity']) {
+      await _deleteByQuery(db.collection('users/${u.uid}/$sub'));
+    }
+    await db.doc('users/${u.uid}').delete();
+  }
+
+  static Future<void> unban(String uid) => db.doc('banned_users/$uid').delete();
+
+  static Future<void> clearActivity(String uid) => _deleteByQuery(db.collection('users/$uid/activity'));
+
+  // ---- المشرفون (للأدمن الرئيسي فقط) ----
+  static Future<void> promote(UserDoc u) => db.doc('admins/${u.uid}').set({
+        'role': 'moderator',
+        'name': u.name,
+        'perms': AdminInfo.defaultModeratorPerms,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+  static Future<void> setPerm(String uid, String key, bool v) =>
+      db.doc('admins/$uid').update({'perms.$key': v});
+
+  static Future<void> demote(String uid) => db.doc('admins/$uid').delete();
+
   // ---- الإعدادات ----
   static Future<void> saveConfig(Map<String, dynamic> m) =>
       db.doc('app_config/main').set({...m, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));

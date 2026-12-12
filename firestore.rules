@@ -2,59 +2,129 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ---------------- دوال مساعدة ----------------
     function signedIn() { return request.auth != null; }
-    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
-    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+
+    function adminPath() { return /databases/$(database)/documents/admins/$(request.auth.uid); }
+    function isAdmin() { return signedIn() && exists(adminPath()); }
+    function adminData() { return get(adminPath()).data; }
+
+    // الأدمن الرئيسي: وثيقة admins بلا حقل role (التوافق مع القديم) أو role == 'owner'
+    function isOwner() { return isAdmin() && adminData().get('role', 'owner') == 'owner'; }
+    // صلاحية محددة: الرئيسي يملك كل شيء، والمشرف بحسب perms التي يحددها الرئيسي
+    function can(p) { return isOwner() || (isAdmin() && adminData().get('perms', {}).get(p, false) == true); }
+
+    function isAdminUid(uid) { return exists(/databases/$(database)/documents/admins/$(uid)); }
+    function isBanned(uid) { return exists(/databases/$(database)/documents/banned_users/$(uid)); }
+
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function me() { return get(userPath(request.auth.uid)).data; }
     function isApproved() {
       return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && exists(userPath(request.auth.uid))
         && me().status == 'approved';
     }
 
-    // إعدادات التطبيق العامة (مفتاح الإيقاف + التحديث): قراءة للجميع، كتابة للمسؤول فقط
+    // ---------------- إعدادات التطبيق ----------------
+    // قراءة للجميع. الإيقاف والتحديث للأدمن الرئيسي فقط؛ المشرف المخوَّل يعدّل حقول المزامنة فقط.
     match /app_config/{doc} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, delete: if isOwner();
+      allow update: if isOwner()
+        || (can('manageSync')
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['syncMode', 'syncIntervalMin', 'allowMemberRefresh', 'updatedAt']));
     }
 
-    // المسؤولون: تُنشأ يدويًا من وحدة تحكم Firebase، ولا يكتب فيها أحد من التطبيق
+    // ---------------- المسؤولون ----------------
+    // وثيقة الأدمن الرئيسي تُنشأ يدويًا من وحدة التحكم (ولا يعدلها أحد من التطبيق).
+    // الأدمن الرئيسي وحده يرقّي عضوًا إلى مشرف ويحدد صلاحياته أو يزيله.
     match /admins/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;
-      allow write: if false;
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isOwner()
+        && uid != request.auth.uid
+        && exists(userPath(uid))
+        && request.resource.data.role == 'moderator'
+        && request.resource.data.keys().hasOnly(['role', 'perms', 'name', 'createdAt']);
+      allow update: if isOwner()
+        && resource.data.get('role', 'owner') == 'moderator'
+        && request.resource.data.role == 'moderator'
+        && request.resource.data.keys().hasOnly(['role', 'perms', 'name', 'createdAt']);
+      allow delete: if isOwner() && resource.data.get('role', 'owner') == 'moderator';
     }
 
-    // الأعضاء
+    // ---------------- المحظورون ----------------
+    // يقرأ العضو وثيقته فقط (لإظهار رسالة الحظر)، ولا يستطيع تعديلها.
+    match /banned_users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if can('deleteMembers') && !isAdminUid(uid);
+      allow update, delete: if can('deleteMembers');
+    }
+
+    // ---------------- الأعضاء ----------------
     match /users/{uid} {
       allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
-      // التسجيل: العضو ينشئ وثيقته بحالة pending فقط وبلا أي صلاحيات
+
+      // التسجيل: ينشئ العضو وثيقته بحالة pending وبلا صلاحيات، ولا يُسمح للمحظور
       allow create: if signedIn() && request.auth.uid == uid
+        && !isBanned(uid)
         && request.resource.data.status == 'pending'
         && request.resource.data.access == []
         && request.resource.data.ags == []
         && request.resource.data.hidden == [];
-      allow update, delete: if isAdmin();
 
-      // مجلدات العضو الفرعية و«مجلداتي»: خاصة به وحده
-      match /folders/{fid} { allow read, write: if (isApproved() || isAdmin()) && request.auth.uid == uid; }
-      match /own/{oid}     { allow read, write: if (isApproved() || isAdmin()) && request.auth.uid == uid; }
+      allow update: if can('manageMembers');
+
+      // طلبات غير المقبولين تُحذف بصلاحية إدارة الأعضاء؛ وحذف العضو المقبول بصلاحية الحذف.
+      // لا يُحذف أي حساب مسؤول مطلقًا.
+      allow delete: if !isAdminUid(uid)
+        && ((can('manageMembers') && resource.data.status != 'approved') || can('deleteMembers'));
+
+      // مجلدات العضو (فرعية + «مجلداتي»): خاصة به، وللمسؤول المخوَّل حذفها عند حذف العضو
+      match /folders/{fid} {
+        allow read, write: if (isApproved() || isAdmin()) && request.auth.uid == uid;
+        allow read, delete: if can('deleteMembers');
+      }
+      match /own/{oid} {
+        allow read, write: if (isApproved() || isAdmin()) && request.auth.uid == uid;
+        allow read, delete: if can('deleteMembers');
+      }
+
+      // الأجهزة والجلسات النشطة: يكتبها العضو المقبول فقط، ويقرؤها المسؤول المخوَّل
+      match /devices/{did} {
+        allow create, update: if isApproved() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['name', 'platform', 'appVersion', 'active', 'lastSeen', 'startedAt']);
+        allow read: if can('viewActivity');
+        allow delete: if can('viewActivity') || can('deleteMembers');
+      }
+
+      // سجل النشاط: إضافة فقط من العضو (لا تعديل)، وقراءة/مسح للمسؤول المخوَّل
+      match /activity/{aid} {
+        allow create: if isApproved() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['type', 'detail', 'at', 'deviceId'])
+          && request.resource.data.type is string && request.resource.data.type.size() <= 40
+          && (!('detail' in request.resource.data)
+              || (request.resource.data.detail is string && request.resource.data.detail.size() <= 200));
+        allow read: if can('viewActivity');
+        allow delete: if can('viewActivity') || can('deleteMembers');
+      }
     }
 
-    // الأقاليم: يقرأ العضو المقبول الأقاليم الممنوحة له
+    // ---------------- المكتبة ----------------
     match /agencies/{aid} {
       allow read: if isAdmin() || (isApproved() && aid in me().ags);
-      allow write: if isAdmin();
+      allow write: if can('manageLibrary');
     }
 
-    // المناطق
     match /ranges/{rid} {
       allow read: if isAdmin() || (isApproved() && rid in me().access);
-      allow write: if isAdmin();
+      allow write: if can('manageLibrary');
     }
 
     // العلامات: يجب أن يتضمن الاستعلام where('rangeId','==',...) لمنطقة ممنوحة
     match /points/{pid} {
       allow read: if isAdmin() || (isApproved() && resource.data.rangeId in me().access);
-      allow write: if isAdmin();
+      allow write: if can('manageLibrary');
     }
   }
 }
