@@ -92,7 +92,17 @@ class MembersTab extends StatelessWidget {
         if (!snap.hasData) return const Center(child: CircularProgressIndicator());
         final us = snap.data!.docs.map(UserDoc.from).toList();
         final pending = us.where((u) => u.status == 'pending').toList();
-        final approved = us.where((u) => u.approved).toList();
+        // ترتيب الأعضاء المقبولين: المسؤول الرئيسي، ثم المشرفون، ثم العاديون؛ وأبجديًا داخل كل فئة
+        int rank(UserDoc u) {
+          final r = admins[u.uid];
+          if (r == null) return 2;
+          return r.isOwner ? 0 : 1;
+        }
+        final approved = us.where((u) => u.approved).toList()
+          ..sort((a, b) {
+            final c = rank(a).compareTo(rank(b));
+            return c != 0 ? c : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          });
         final rejected = us.where((u) => u.status == 'rejected').toList();
         return ListenableBuilder(
           listenable: store,

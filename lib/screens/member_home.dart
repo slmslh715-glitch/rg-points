@@ -116,6 +116,35 @@ class _MemberHomeState extends State<MemberHome> {
     return r == null ? [] : s.visible(r.id);
   }
 
+  /// كل إزالة علامة من مجلد (فرعي أو «مجلداتي») تمر من هنا: نافذة تأكيد ثم التنفيذ.
+  Future<void> _confirmRemove(Pt p, Future<void> Function() remove) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('تأكيد الإزالة'),
+        content: Text('هل أنت متأكد من إزالة العلامة ${p.code} من هذا المجلد؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(c).colorScheme.error,
+              foregroundColor: Theme.of(c).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('تأكيد الإزالة'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        await remove();
+      } catch (_) {
+        if (mounted) toast(context, 'تعذّرت الإزالة');
+      }
+    }
+  }
+
   List<Pt> _points(Agency a) {
     var pts = _base(a);
     if (_tab == 2) {
@@ -598,9 +627,15 @@ class _MemberHomeState extends State<MemberHome> {
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w500)),
         ),
         if (_tab == 2 && sub != null)
-          TextButton(onPressed: () => s.removeFromFolder(sub.id, p.id), child: const Text('إزالة'))
+          TextButton(
+            onPressed: () => _confirmRemove(p, () => s.removeFromFolder(sub.id, p.id)),
+            child: const Text('إزالة'),
+          )
         else if (own != null && _tab == 0)
-          TextButton(onPressed: () => s.removeFromOwn(own.id, p.id), child: const Text('إزالة')),
+          TextButton(
+            onPressed: () => _confirmRemove(p, () => s.removeFromOwn(own.id, p.id)),
+            child: const Text('إزالة'),
+          ),
         IconButton.outlined(icon: const Icon(Icons.navigation_outlined), tooltip: 'الانتقال إلى ${p.code}', onPressed: () => _go(p)),
       ]),
     );
